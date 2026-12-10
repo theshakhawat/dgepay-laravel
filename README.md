@@ -77,6 +77,181 @@ $status = DgePay::status('ORDER-1');   // status_code: 3 = success, 8 = cancelle
 
 If something goes wrong, the package throws a `RuntimeException` that includes DGePay's error message.
 
+## Full example (production)
+
+A complete checkout flow: create an order, send the customer to DGePay, then mark the order paid once DGePay confirms the payment.
+
+### 1. Migration
+
+```php
+// database/migrations/xxxx_xx_xx_create_orders_table.php
+Schema::create('orders', function (Blueprint $table) {
+    $table->id();
+    $table->foreignId('user_id')->constrained();
+    $table->string('txn_id')->unique();               // sent to DGePay as unique_txn_id
+    $table->decimal('amount', 10, 2);
+    $table->string('status')->default('pending');     // pending | paid | failed
+    $table->string('gateway_txn_number')->nullable(); // DGePay txn_number
+    $table->string('payment_method')->nullable();     // bKash, Nagad, ...
+    $table->timestamp('paid_at')->nullable();
+    $table->timestamps();
+});
+```
+
+### 2. Model
+
+```php
+// app/Models/Order.php
+class Order extends Model
+{
+    protected $fillable = ['user_id', 'txn_id', 'amount', 'status', 'gateway_txn_number', 'payment_method', 'paid_at'];
+
+    protected $casts = ['paid_at' => 'datetime'];
+}
+```
+
+### 3. Routes
+
+```php
+// routes/web.php
+use App\Http\Controllers\PaymentController;
+
+Route::middleware('auth')->group(function () {
+    Route::post('/checkout', [PaymentController::class, 'checkout'])->name('checkout');
+    Route::get('/payment/success', [PaymentController::class, 'success'])->name('payment.success');
+    Route::get('/payment/failed', [PaymentController::class, 'failed'])->name('payment.failed');
+});
+```
+
+`.env`:
+
+```env
+DGEPAY_SUCCESS_URL=/payment/success
+DGEPAY_FAIL_URL=/payment/failed
+```
+
+### 4. Controller
+
+```php
+// app/Http/Controllers/PaymentController.php
+namespace App\Http\Controllers;
+
+use App\Models\Order;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Shakhawat\DgePay\Facades\DgePay;
+
+class PaymentController extends Controller
+{
+    /**
+     * Step 1: create a pending order and send the customer to DGePay.
+     */
+    public function checkout(Request $request)
+    {
+        $request->validate(['amount' => 'required|numeric|min:10']);
+
+        $order = Order::create([
+            'user_id' => $request->user()->id,
+            'txn_id'  => 'ORD-'.Str::upper(Str::random(12)),
+            'amount'  => $request->amount,
+        ]);
+
+        try {
+            $paymentUrl = DgePay::initiate([
+                'amount'        => $order->amount,
+                'unique_txn_id' => $order->txn_id,
+                'note'          => "Order #{$order->id}",
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('DGePay initiate failed', ['order' => $order->id, 'error' => $e->getMessage()]);
+            $order->update(['status' => 'failed']);
+
+            return back()->with('error', 'Payment could not be started. Please try again.');
+        }
+
+        return redirect()->away($paymentUrl);
+    }
+
+    /**
+     * Step 2: DGePay → /dgepay/callback (package verifies) → here.
+     */
+    public function success()
+    {
+        $result = session('dgepay');
+
+        // Opened directly, without a payment
+        if (! $result || ! $result['paid']) {
+            return redirect()->route('payment.failed');
+        }
+
+        $order = Order::where('txn_id', $result['txn_id'])->firstOrFail();
+
+        // Only update a pending order (safe if the page is refreshed)
+        // and only if the amount DGePay received matches the order.
+        $paidAmount = (float) ($result['status']['amount'] ?? 0);
+
+        if ($order->status === 'pending' && round($paidAmount, 2) === round((float) $order->amount, 2)) {
+            $order->update([
+                'status'             => 'paid',
+                'gateway_txn_number' => $result['status']['txn_number'] ?? null,
+                'payment_method'     => $result['status']['payment_method'] ?? null,
+                'paid_at'            => now(),
+            ]);
+        }
+
+        if ($order->status !== 'paid') {
+            Log::warning('DGePay amount mismatch', ['order' => $order->id, 'paid' => $paidAmount]);
+
+            return redirect()->route('payment.failed');
+        }
+
+        return view('payment.success', compact('order'));
+    }
+
+    public function failed()
+    {
+        $result = session('dgepay');
+
+        if ($result && $result['txn_id']) {
+            Order::where('txn_id', $result['txn_id'])->where('status', 'pending')->update(['status' => 'failed']);
+        }
+
+        return view('payment.failed');
+    }
+}
+```
+
+### 5. Checkout form
+
+```blade
+<form method="POST" action="{{ route('checkout') }}">
+    @csrf
+    <input type="number" name="amount" value="500">
+    <button type="submit">Pay with DGePay</button>
+</form>
+
+@if (session('error'))
+    <p>{{ session('error') }}</p>
+@endif
+```
+
+### How it works
+
+```
+Customer clicks Pay
+   → PaymentController@checkout   creates a pending order, calls DgePay::initiate()
+   → DGePay payment page           customer pays with bKash / Nagad / card
+   → /dgepay/callback              package asks DGePay for the real status
+   → /payment/success or /failed   your controller updates the order
+```
+
+**Security:** never trust the callback URL by itself. The package confirms every payment with DGePay's server before it sets `paid => true`, and the example also checks that the amount matches the order.
+
+### Going live
+
+Set `DGEPAY_SANDBOX=false` and fill in the `DGEPAY_LIVE_*` keys. Then run `php artisan config:clear`.
+
 ## License
 
 MIT

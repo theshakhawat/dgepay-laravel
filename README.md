@@ -85,9 +85,9 @@ If something goes wrong, the package throws a `RuntimeException` that includes D
 
 ## Known issue
 
-On the UAT sandbox, authentication and status checks work, but `initiate` returns **"Signature mismatch"**.
-The signature rules come from an unofficial SDK, because DGePay's official doc is not public. Get the official API doc from DGePay
-and fix the `signature()` / `flatten()` methods in `src/DgePay.php`.
+The signature follows DGePay's official Postman collection. On the UAT sandbox, authentication and status checks work,
+but `initiate` still returns **"Signature mismatch"**, even when the official Postman script is run as-is. This looks like a sandbox
+account setup issue on DGePay's side, so ask DGePay support about it.
 
 ## License
 

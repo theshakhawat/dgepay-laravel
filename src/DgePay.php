@@ -16,7 +16,7 @@ class DgePay
     public function initiate(array $data): string
     {
         $payload = [
-            'amount'                => (float) $data['amount'],
+            'amount'                => number_format((float) $data['amount'], 2, '.', ''), // "500.00"
             'unique_txn_id'         => $data['unique_txn_id'] ?? 'DG'.now()->format('YmdHis').rand(100, 999),
             'redirect_url'          => $data['redirect_url'] ?? route('dgepay.callback'),
             'note'                  => $data['note'] ?? null,
@@ -60,7 +60,7 @@ class DgePay
      */
     protected function post(string $endpoint, array $payload): array
     {
-        $body = openssl_encrypt(json_encode($payload), 'AES-128-ECB', $this->credential('client_secret'));
+        $body = openssl_encrypt($this->json($payload), 'AES-128-ECB', $this->credential('client_secret'));
 
         $response = Http::withToken($this->token())
             ->withHeaders(['Signature' => $this->signature($payload)])
@@ -94,34 +94,24 @@ class DgePay
     }
 
     /**
-     * Signature = base64( HMAC-SHA256( flattened payload, api_key ) )
-     *
-     * Flattening: sort keys, join as key+value, numbers as "15.0", null as "null",
-     * then remove { } " : , and spaces.
+     * Signature (same as DGePay's official Postman collection):
+     * sort top-level keys → JSON → remove { } " : , and spaces → HMAC-SHA256 with api_key → base64
      */
     protected function signature(array $payload): string
     {
-        $text = str_replace(['{', '}', '"', ':', ' ', ','], '', $this->flatten($payload));
+        ksort($payload);
+
+        $text = preg_replace('/[{"}:, ]/', '', $this->json($payload));
 
         return base64_encode(hash_hmac('sha256', $text, $this->credential('api_key'), true));
     }
 
-    protected function flatten(array $data): string
+    /**
+     * JSON like JavaScript's JSON.stringify (no "\/" escaping).
+     */
+    protected function json(array $data): string
     {
-        ksort($data);
-        $text = '';
-
-        foreach ($data as $key => $value) {
-            $text .= $key . match (true) {
-                is_array($value)                 => $this->flatten($value),
-                is_null($value)                  => 'null',
-                is_bool($value)                  => $value ? 'true' : 'false',
-                is_int($value), is_float($value) => number_format($value, 1, '.', ''),
-                default                          => $value,
-            };
-        }
-
-        return $text;
+        return json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     protected function url(string $endpoint): string

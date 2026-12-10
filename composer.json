@@ -1,5 +1,5 @@
 {
-    "name": "shakhawat/dgepay-laravel",
+    "name": "theshakhawat/dgepay-laravel",
     "description": "Simple DGePay payment gateway for Laravel.",
     "type": "library",
     "license": "MIT",

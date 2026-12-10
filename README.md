@@ -16,7 +16,7 @@ src/Facades/DgePay.php                     DgePay:: facade
 ## Install
 
 ```bash
-composer require shakhawat/dgepay-laravel
+composer require theshakhawat/dgepay-laravel
 ```
 
 For local development, add this to your app's `composer.json`:
@@ -25,7 +25,7 @@ For local development, add this to your app's `composer.json`:
 "repositories": [{ "type": "path", "url": "../Packages/dgepay-laravel" }]
 ```
 
-Then run `composer require shakhawat/dgepay-laravel:@dev`.
+Then run `composer require theshakhawat/dgepay-laravel:@dev`.
 
 ## .env
 

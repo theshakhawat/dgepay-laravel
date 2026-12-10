@@ -2,7 +2,22 @@
     "name": "theshakhawat/dgepay-laravel",
     "description": "Simple DGePay payment gateway for Laravel.",
     "type": "library",
+    "keywords": [
+        "laravel",
+        "dgepay",
+        "payment",
+        "payment-gateway",
+        "bangladesh",
+        "bkash",
+        "nagad"
+    ],
+    "homepage": "https://github.com/theshakhawat/dgepay-laravel",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Shakhawat"
+        }
+    ],
     "require": {
         "php": "^8.1",
         "ext-openssl": "*",

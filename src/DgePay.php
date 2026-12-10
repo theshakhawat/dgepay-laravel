@@ -1,0 +1,141 @@
+<?php
+
+namespace Shakhawat\DgePay;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+class DgePay
+{
+    /**
+     * Start a payment. Returns the DGePay payment page URL.
+     *
+     * DgePay::initiate(['amount' => 500, 'unique_txn_id' => 'ORDER-1', 'note' => 'Order #1'])
+     */
+    public function initiate(array $data): string
+    {
+        $payload = [
+            'amount'                => (float) $data['amount'],
+            'unique_txn_id'         => $data['unique_txn_id'] ?? 'DG'.now()->format('YmdHis').rand(100, 999),
+            'redirect_url'          => $data['redirect_url'] ?? route('dgepay.callback'),
+            'note'                  => $data['note'] ?? null,
+            'customer_token'        => $data['customer_token'] ?? null,
+            'payee_information'     => $data['payee_information'] ?? null,
+            'payment_method'        => $data['payment_method'] ?? null,
+            'meta_data'             => $data['meta_data'] ?? null,
+            'unique_user_reference' => $data['unique_user_reference'] ?? null,
+        ];
+
+        $response = $this->post('initiate_payment', $payload);
+
+        return $response['data']['webview_url'];
+    }
+
+    /**
+     * Get a transaction's status from DGePay.
+     * status_code 3 = success, 8 = cancelled.
+     */
+    public function status(string $txnId): array
+    {
+        $response = $this->post('check_transaction_status', ['unique_txn_id' => $txnId]);
+
+        return $response['data'];
+    }
+
+    /**
+     * Decrypt the "data" that DGePay adds to the callback URL.
+     */
+    public function decrypt(string $data): ?array
+    {
+        $data = str_replace(' ', '+', $data); // URLs turn "+" into spaces
+
+        $json = openssl_decrypt($data, 'AES-128-ECB', $this->credential('client_secret'));
+
+        return $json ? json_decode($json, true) : null;
+    }
+
+    /**
+     * Send a signed + encrypted request to DGePay.
+     */
+    protected function post(string $endpoint, array $payload): array
+    {
+        $body = openssl_encrypt(json_encode($payload), 'AES-128-ECB', $this->credential('client_secret'));
+
+        $response = Http::withToken($this->token())
+            ->withHeaders(['Signature' => $this->signature($payload)])
+            ->withBody($body, 'application/json')
+            ->post($this->url($endpoint))
+            ->json();
+
+        if (empty($response['data'])) {
+            throw new RuntimeException('DGePay: '.($response['error'][0] ?? 'request failed'));
+        }
+
+        return $response;
+    }
+
+    /**
+     * Get an access token (cached for 50 minutes).
+     */
+    protected function token(): string
+    {
+        return Cache::remember('dgepay_token_'.(config('dgepay.sandbox') ? 'sandbox' : 'live'), 3000, function () {
+            $id = $this->credential('client_id');
+            $secret = $this->credential('client_secret');
+
+            $response = Http::withBasicAuth($id, $secret)
+                ->post($this->url('authenticate'), ['client_id' => $id, 'client_secret' => $secret])
+                ->json();
+
+            return $response['data']['access_token']
+                ?? throw new RuntimeException('DGePay: authentication failed');
+        });
+    }
+
+    /**
+     * Signature = base64( HMAC-SHA256( flattened payload, api_key ) )
+     *
+     * Flattening: sort keys, join as key+value, numbers as "15.0", null as "null",
+     * then remove { } " : , and spaces.
+     */
+    protected function signature(array $payload): string
+    {
+        $text = str_replace(['{', '}', '"', ':', ' ', ','], '', $this->flatten($payload));
+
+        return base64_encode(hash_hmac('sha256', $text, $this->credential('api_key'), true));
+    }
+
+    protected function flatten(array $data): string
+    {
+        ksort($data);
+        $text = '';
+
+        foreach ($data as $key => $value) {
+            $text .= $key . match (true) {
+                is_array($value)                 => $this->flatten($value),
+                is_null($value)                  => 'null',
+                is_bool($value)                  => $value ? 'true' : 'false',
+                is_int($value), is_float($value) => number_format($value, 1, '.', ''),
+                default                          => $value,
+            };
+        }
+
+        return $text;
+    }
+
+    protected function url(string $endpoint): string
+    {
+        return rtrim($this->credential('base_url'), '/').'/payment_gateway/'.$endpoint;
+    }
+
+    /**
+     * Read a credential for the current mode (DGEPAY_SANDBOX=true → sandbox, false → live).
+     */
+    protected function credential(string $key): string
+    {
+        $mode = config('dgepay.sandbox') ? 'sandbox' : 'live';
+
+        return (string) config("dgepay.{$mode}_credentials.{$key}");
+    }
+}

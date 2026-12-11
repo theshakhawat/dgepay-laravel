@@ -20,7 +20,7 @@ class DgePay
      */
     public function payUrl(int|float|string $amount, ?string $txnId = null, array $extra = []): string
     {
-        $allowed = ['note', 'payment_method', 'unique_user_reference', 'meta_data'];
+        $allowed = ['note', 'payment_method', 'payee_information', 'customer_token', 'unique_user_reference', 'meta_data', 'ipn_redirect_url'];
         $token = Str::random(40);
 
         Cache::put('dgepay_pay_'.$token, [
@@ -46,17 +46,23 @@ class DgePay
      */
     public function initiate(array $data): string
     {
+        // These are always sent (null when empty), as the DGePay docs require.
         $payload = [
-            'amount'                => number_format((float) $data['amount'], 2, '.', ''), // "500.00"
-            'unique_txn_id'         => $data['unique_txn_id'] ?? $this->newTxnId(),
-            'redirect_url'          => $data['redirect_url'] ?? route('dgepay.callback'),
-            'note'                  => $data['note'] ?? null,
-            'customer_token'        => $data['customer_token'] ?? null,
-            'payee_information'     => $data['payee_information'] ?? null,
-            'payment_method'        => $data['payment_method'] ?? null,
-            'meta_data'             => $data['meta_data'] ?? null,
-            'unique_user_reference' => $data['unique_user_reference'] ?? null,
+            'amount'            => round((float) $data['amount'], 2), // a number: signed as "500.0"
+            'unique_txn_id'     => $data['unique_txn_id'] ?? $this->newTxnId(),
+            'redirect_url'      => $data['redirect_url'] ?? route('dgepay.callback'),
+            'note'              => $data['note'] ?? null,
+            'customer_token'    => $data['customer_token'] ?? null,
+            'payee_information' => $data['payee_information'] ?? null,  // ['dial_code' => '+88', 'phone_number' => '...']
+            'payment_method'    => $data['payment_method'] ?? null,     // e.g. "2002" = bKash, "2013" = Nagad
         ];
+
+        // These are sent only when they have a value (null breaks DGePay's signature check).
+        foreach (['meta_data', 'unique_user_reference', 'ipn_redirect_url'] as $key) {
+            if (! empty($data[$key])) {
+                $payload[$key] = $data[$key];
+            }
+        }
 
         $response = $this->post('initiate_payment', $payload);
 
@@ -142,7 +148,8 @@ class DgePay
      */
     protected function json(array $data): string
     {
-        return json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        // PRESERVE_ZERO_FRACTION: 15.0 stays "15.0" like Java's Double (DGePay is Java).
+        return json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
     }
 
     protected function newTxnId(): string

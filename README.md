@@ -19,6 +19,8 @@ resources/views/dgepay/failed.blade.php
 ```
 
 > If they did not appear, run `php artisan vendor:publish --tag=dgepay`.
+>
+> **Upgrading from v1.2?** Run `php artisan vendor:publish --tag=dgepay --force`. This overwrites the published files, so back up your edits first.
 
 ## 2. `.env`
 
@@ -44,7 +46,7 @@ Route::middleware(['web', 'throttle:30,1'])
     ->name('dgepay.')
     ->controller(DgePayPaymentController::class)
     ->group(function () {
-        Route::get('initiate', 'initiate')->middleware('signed')->name('initiate'); // only signed links
+        Route::get('initiate/{token}', 'initiate')->name('initiate');              // one-time link from payUrl()
         Route::get('callback', 'callback')->name('callback');                       // DGePay returns here
         Route::get('success', 'success')->name('success');
         Route::get('failed', 'failed')->name('failed');
@@ -56,9 +58,13 @@ Route::middleware(['web', 'throttle:30,1'])
 **initiate**: starts the payment and sends the customer to DGePay.
 
 ```php
-public function initiate(Request $request)
+public function initiate(string $token)
 {
-    $data = $request->only(['amount', 'unique_txn_id', 'note', 'payment_method', 'unique_user_reference', 'meta_data']);
+    $data = DgePay::pullPayment($token);   // amount + txn id stored on the server
+
+    if (! $data) {
+        return $this->failedRedirect(null, 'This payment link is invalid or has expired.');
+    }
 
     Cache::put('dgepay_txn_'.$data['unique_txn_id'], $data['amount'], now()->addDay());
 
@@ -120,7 +126,7 @@ DgePay::payUrl()  →  /dgepay/initiate  →  DGePay payment page  →  /dgepay/
 
 ## Security
 
-- **Signed link.** `payUrl()` links expire in 30 minutes. If anyone changes the amount or txn id, Laravel returns 403.
+- **One-time link.** The amount and txn id stay on your server. A `payUrl()` link carries only a random 40-character token. It works once and expires in 30 minutes.
 - **Server check.** The callback data is never trusted. The real status always comes from DGePay's server.
 - **Amount check.** The payment counts as paid only if DGePay received the same amount you asked for.
 - **One-time result.** Replaying a callback does not mark the payment paid again.

@@ -13,12 +13,16 @@ class DgePayPaymentController extends Controller
     /**
      * Start a payment.
      *
-     * Opened through a signed link from DgePay::payUrl(), so the amount and
-     * txn id cannot be changed by the customer (Laravel returns 403).
+     * Opened through a link from DgePay::payUrl(). The amount and txn id are stored
+     * on the server; the link only has a random one-time token.
      */
-    public function initiate(Request $request)
+    public function initiate(string $token)
     {
-        $data = $request->only(['amount', 'unique_txn_id', 'note', 'payment_method', 'unique_user_reference', 'meta_data']);
+        $data = DgePay::pullPayment($token);
+
+        if (! $data) {
+            return $this->failedRedirect(null, 'This payment link is invalid or has expired.');
+        }
 
         // Remember the amount, so the callback can check DGePay charged the same.
         Cache::put('dgepay_txn_'.$data['unique_txn_id'], $data['amount'], now()->addDay());

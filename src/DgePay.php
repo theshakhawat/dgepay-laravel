@@ -4,7 +4,6 @@ namespace Shakhawat\DgePay;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -13,19 +12,31 @@ class DgePay
     /**
      * Ready-made payment link (recommended).
      *
-     * Returns a signed URL to the /dgepay/initiate route. The signature means
-     * the customer cannot change the amount or txn id; the link expires in 30 minutes.
+     * The payment data is kept on the server (cache) and the link only carries a
+     * random one-time token, so the customer cannot see or change the amount.
+     * The link works once and expires in 30 minutes.
      *
      * return redirect(DgePay::payUrl($order->amount, $order->txn_id, ['note' => "Order #{$order->id}"]));
      */
     public function payUrl(int|float|string $amount, ?string $txnId = null, array $extra = []): string
     {
         $allowed = ['note', 'payment_method', 'unique_user_reference', 'meta_data'];
+        $token = Str::random(40);
 
-        return URL::temporarySignedRoute('dgepay.initiate', now()->addMinutes(30), [
+        Cache::put('dgepay_pay_'.$token, [
             'amount'        => number_format((float) $amount, 2, '.', ''),
             'unique_txn_id' => $txnId ?? $this->newTxnId(),
-        ] + array_intersect_key($extra, array_flip($allowed)));
+        ] + array_intersect_key($extra, array_flip($allowed)), now()->addMinutes(30));
+
+        return route('dgepay.initiate', $token);
+    }
+
+    /**
+     * Get (and delete) the payment data behind a payUrl() token. Null if invalid, used or expired.
+     */
+    public function pullPayment(string $token): ?array
+    {
+        return Cache::pull('dgepay_pay_'.$token);
     }
 
     /**

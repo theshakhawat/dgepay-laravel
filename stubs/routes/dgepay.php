@@ -15,7 +15,7 @@ Route::middleware(['web', 'throttle:30,1'])
     ->name('dgepay.')
     ->controller(DgePayPaymentController::class)
     ->group(function () {
-        Route::get('initiate', 'initiate')->middleware('signed')->name('initiate'); // only signed links
+        Route::get('initiate/{token}', 'initiate')->name('initiate');              // one-time link from payUrl()
         Route::get('callback', 'callback')->name('callback');                       // DGePay returns here
         Route::get('success', 'success')->name('success');
         Route::get('failed', 'failed')->name('failed');

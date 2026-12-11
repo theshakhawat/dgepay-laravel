@@ -5,6 +5,7 @@ namespace Shakhawat\DgePay\Facades;
 use Illuminate\Support\Facades\Facade;
 
 /**
+ * @method static string payUrl(int|float|string $amount, ?string $txnId = null, array $extra = [])
  * @method static string initiate(array $data)
  * @method static array status(string $txnId)
  * @method static array|null decrypt(string $data)

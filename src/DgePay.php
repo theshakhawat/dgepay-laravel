@@ -4,10 +4,30 @@ namespace Shakhawat\DgePay;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class DgePay
 {
+    /**
+     * Ready-made payment link (recommended).
+     *
+     * Returns a signed URL to the package's /dgepay/pay route. The signature means
+     * the customer cannot change the amount or txn id; the link expires in 30 minutes.
+     *
+     * return redirect(DgePay::payUrl($order->amount, $order->txn_id, ['note' => "Order #{$order->id}"]));
+     */
+    public function payUrl(int|float|string $amount, ?string $txnId = null, array $extra = []): string
+    {
+        $allowed = ['note', 'payment_method', 'unique_user_reference', 'meta_data'];
+
+        return URL::temporarySignedRoute('dgepay.pay', now()->addMinutes(30), [
+            'amount'        => number_format((float) $amount, 2, '.', ''),
+            'unique_txn_id' => $txnId ?? $this->newTxnId(),
+        ] + array_intersect_key($extra, array_flip($allowed)));
+    }
+
     /**
      * Start a payment. Returns the DGePay payment page URL.
      *
@@ -17,7 +37,7 @@ class DgePay
     {
         $payload = [
             'amount'                => number_format((float) $data['amount'], 2, '.', ''), // "500.00"
-            'unique_txn_id'         => $data['unique_txn_id'] ?? 'DG'.now()->format('YmdHis').rand(100, 999),
+            'unique_txn_id'         => $data['unique_txn_id'] ?? $this->newTxnId(),
             'redirect_url'          => $data['redirect_url'] ?? route('dgepay.callback'),
             'note'                  => $data['note'] ?? null,
             'customer_token'        => $data['customer_token'] ?? null,
@@ -112,6 +132,11 @@ class DgePay
     protected function json(array $data): string
     {
         return json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    protected function newTxnId(): string
+    {
+        return 'DG'.now()->format('YmdHis').Str::upper(Str::random(6));
     }
 
     protected function url(string $endpoint): string

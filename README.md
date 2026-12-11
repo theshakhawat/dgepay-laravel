@@ -1,27 +1,26 @@
 # DGePay for Laravel
 
-A simple, ready-made DGePay payment gateway for Laravel 10, 11, 12 and 13.
+A ready-made DGePay payment gateway for Laravel 10, 11, 12 and 13.
 
-## Files
-
-```
-config/dgepay.php                          credentials + success/fail URLs
-routes/web.php                             GET /dgepay/pay, GET /dgepay/callback
-src/DgePay.php                             all the API logic (token, sign, encrypt, initiate, status)
-src/Http/Controllers/DgePayPaymentController.php  /dgepay/pay + /dgepay/callback
-src/DgePayServiceProvider.php              loads config + routes
-src/Facades/DgePay.php                     DgePay:: facade
-```
-
-## Install
+## 1. Install
 
 ```bash
 composer require theshakhawat/dgepay-laravel
 ```
 
-The service provider and the `DgePay` facade are registered automatically.
+These files are added to your project automatically, so you can edit them:
 
-## .env
+```
+config/dgepay.php
+routes/dgepay.php
+app/Http/Controllers/DgePayPaymentController.php
+resources/views/dgepay/success.blade.php
+resources/views/dgepay/failed.blade.php
+```
+
+> If they did not appear, run `php artisan vendor:publish --tag=dgepay`.
+
+## 2. `.env`
 
 ```env
 DGEPAY_SANDBOX=true          # true = sandbox (test), false = live
@@ -33,64 +32,101 @@ DGEPAY_SANDBOX_API_KEY=
 DGEPAY_LIVE_CLIENT_ID=
 DGEPAY_LIVE_CLIENT_SECRET=
 DGEPAY_LIVE_API_KEY=
-
-DGEPAY_SUCCESS_URL=/payment/success
-DGEPAY_FAIL_URL=/payment/failed
 ```
 
-## Usage
+## 3. Routes: `routes/dgepay.php`
 
-### 1. Send the customer to pay
+This file is loaded automatically. You don't need to add anything to `routes/web.php`.
 
 ```php
-use Shakhawat\DgePay\Facades\DgePay;
-
-public function checkout(Order $order)
-{
-    return redirect(DgePay::payUrl($order->amount, $order->txn_id, ['note' => "Order #{$order->id}"]));
-}
+Route::middleware(['web', 'throttle:30,1'])
+    ->prefix('dgepay')
+    ->name('dgepay.')
+    ->controller(DgePayPaymentController::class)
+    ->group(function () {
+        Route::get('initiate', 'initiate')->middleware('signed')->name('initiate'); // only signed links
+        Route::get('callback', 'callback')->name('callback');                       // DGePay returns here
+        Route::get('success', 'success')->name('success');
+        Route::get('failed', 'failed')->name('failed');
+    });
 ```
 
-That's it. The package opens the DGePay payment page, and after payment it sends the customer to your
-`DGEPAY_SUCCESS_URL` or `DGEPAY_FAIL_URL`.
+## 4. Controller: `app/Http/Controllers/DgePayPaymentController.php`
 
-### 2. Read the result on your success page
+**initiate**: starts the payment and sends the customer to DGePay.
 
 ```php
-public function success()
+public function initiate(Request $request)
 {
-    $result = session('dgepay');
-    // ['paid' => true, 'txn_id' => '...', 'amount' => '500.00', 'message' => '...', 'status' => [...]]
+    $data = $request->only(['amount', 'unique_txn_id', 'note', 'payment_method', 'unique_user_reference', 'meta_data']);
 
-    if ($result['paid'] ?? false) {
-        Order::where('txn_id', $result['txn_id'])->where('status', 'pending')->update(['status' => 'paid']);
+    Cache::put('dgepay_txn_'.$data['unique_txn_id'], $data['amount'], now()->addDay());
+
+    try {
+        return redirect()->away(DgePay::initiate($data));
+    } catch (Throwable $e) {
+        return $this->failedRedirect($data['unique_txn_id'], 'Payment could not be started. Please try again.');
     }
 }
 ```
 
-### Routes added by the package
-
-| Route | What it does |
-|---|---|
-| `GET /dgepay/pay` | Starts the payment. Works only with a signed link from `DgePay::payUrl()`. |
-| `GET /dgepay/callback` | DGePay returns here. Verifies the payment, then redirects to your success or fail URL. |
-
-### Security
-
-- **Signed pay link.** The link expires in 30 minutes. If anyone changes the amount or txn id, Laravel returns 403.
-- **Server verification.** The callback data from the browser is never trusted. The package asks DGePay's server for the real status.
-- **Amount check.** `paid` is `true` only if DGePay's status is success, the txn id matches, and the paid amount equals the amount you asked for.
-- **One-time result.** Replaying the same callback does not mark the payment paid again.
-- **Rate limit.** Both routes allow 30 requests per minute per user.
-
-### Manual API (optional)
+**callback**: DGePay returns here. It verifies the payment with DGePay's server, then shows the success or failed page.
 
 ```php
-$url    = DgePay::initiate(['amount' => 500, 'unique_txn_id' => 'ORDER-1']); // payment page URL
-$status = DgePay::status('ORDER-1');                                         // status_code: 3 = success, 8 = cancelled
+public function callback(Request $request)
+{
+    $txnId  = DgePay::decrypt((string) $request->query('data'))['unique_txn_id'] ?? null;
+    $status = DgePay::status($txnId);                       // ask DGePay's server
+    $expectedAmount = Cache::pull('dgepay_txn_'.$txnId);
+
+    $paid = $status['status_code'] == 3                    // 3 = success
+        && $status['unique_txn_id'] === $txnId
+        && round($status['amount'], 2) === round($expectedAmount, 2);
+
+    if (! $paid) {
+        return $this->failedRedirect($txnId, 'Payment was not completed.', $status);
+    }
+
+    // TODO: mark your order as paid here
+    // Order::where('txn_id', $txnId)->update(['status' => 'paid']);
+
+    return redirect()->route('dgepay.success')->with('dgepay', [...]);
+}
 ```
 
-### Going live
+The `success()` and `failed()` methods show the two views. The full controller in your project also has error handling.
+
+## 5. Take a payment
+
+From any controller in your app:
+
+```php
+use Shakhawat\DgePay\Facades\DgePay;
+
+return redirect(DgePay::payUrl($order->amount, $order->txn_id));
+```
+
+Then:
+
+```
+DgePay::payUrl()  →  /dgepay/initiate  →  DGePay payment page  →  /dgepay/callback
+                                                                     ├─ paid      → /dgepay/success  (success.blade.php)
+                                                                     └─ not paid  → /dgepay/failed   (failed.blade.php)
+```
+
+## 6. Views
+
+`resources/views/dgepay/success.blade.php` and `failed.blade.php` are simple Tailwind CSS pages, loaded from the Tailwind CDN, so no build step is needed. Edit them to match your design.
+
+## Security
+
+- **Signed link.** `payUrl()` links expire in 30 minutes. If anyone changes the amount or txn id, Laravel returns 403.
+- **Server check.** The callback data is never trusted. The real status always comes from DGePay's server.
+- **Amount check.** The payment counts as paid only if DGePay received the same amount you asked for.
+- **One-time result.** Replaying a callback does not mark the payment paid again.
+- **Rate limit.** All routes allow 30 requests per minute.
+
+## Going live
 
 Set `DGEPAY_SANDBOX=false`, fill in the `DGEPAY_LIVE_*` keys, then run `php artisan config:clear`.
 

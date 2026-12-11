@@ -21,8 +21,4 @@ return [
         'base_url'      => 'https://apiv2.dgepay.net/dipon/v3',
     ],
 
-    // Where the customer is sent after payment
-    'success_url' => env('DGEPAY_SUCCESS_URL', '/'),
-    'fail_url'    => env('DGEPAY_FAIL_URL', '/'),
-
 ];

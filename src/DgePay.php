@@ -13,7 +13,7 @@ class DgePay
     /**
      * Ready-made payment link (recommended).
      *
-     * Returns a signed URL to the package's /dgepay/pay route. The signature means
+     * Returns a signed URL to the /dgepay/initiate route. The signature means
      * the customer cannot change the amount or txn id; the link expires in 30 minutes.
      *
      * return redirect(DgePay::payUrl($order->amount, $order->txn_id, ['note' => "Order #{$order->id}"]));
@@ -22,7 +22,7 @@ class DgePay
     {
         $allowed = ['note', 'payment_method', 'unique_user_reference', 'meta_data'];
 
-        return URL::temporarySignedRoute('dgepay.pay', now()->addMinutes(30), [
+        return URL::temporarySignedRoute('dgepay.initiate', now()->addMinutes(30), [
             'amount'        => number_format((float) $amount, 2, '.', ''),
             'unique_txn_id' => $txnId ?? $this->newTxnId(),
         ] + array_intersect_key($extra, array_flip($allowed)));
